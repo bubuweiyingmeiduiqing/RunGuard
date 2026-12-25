@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "runguard-git"
+version = "0.1.0"
+description = "Check deployed files against an approved Git revision before launching a job"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0,<7"]
+
+[project.scripts]
+runguard = "runguard.cli:main"
+
+[tool.setuptools]
+packages = ["runguard"]

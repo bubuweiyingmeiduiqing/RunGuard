@@ -1,0 +1,28 @@
+repositories:
+  suite:
+    url: https://github.com/OWNER/REPO.git
+    branch: main
+
+projects:
+  worker:
+    repository: suite
+    source: services/worker
+    runtime: ~/apps/worker
+    code: ["*.py"]
+    map_config:
+      settings.yaml: shared/settings.yaml
+    version: {file: settings.yaml, field: meta.version}
+    commands:
+      - [/usr/bin/python3, job.py]
+    deny_env: [JOB_CONFIG]
+    exclude: ["logs/**", "output/**"]
+    cache_seconds: 86400
+
+  reporter:
+    repository: suite
+    source: services/reporter
+    runtime: ~/apps/reporter
+    code: ["*.sh"]
+    config: ["options.json"]
+    commands:
+      - [/bin/bash, export.sh]
