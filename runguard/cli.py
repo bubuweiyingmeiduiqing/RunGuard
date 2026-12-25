@@ -10,7 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from .checks import inspect, stamp
+from .notify import notify
+from .checks import inspect, stamp, relative
 from .git import Block, Mirror, require, save
 
 
@@ -27,7 +28,7 @@ def load_policy(path):
     result = yaml.load(path.read_bytes(), Loader=PolicyLoader)
     require(set(result) == {"projects", "repositories"}, "invalid policy sections")
     valid = {"repository", "runtime", "source", "code", "config", "exclude",
-             "map_config", "version", "commands", "cache_seconds", "deny_env"}
+             "map_config", "version", "commands", "cache_seconds", "deny_env", "receipt_file", "optional_config"}
     for project in result["projects"].values():
         require(set(project) <= valid, "unknown project option")
     return result
@@ -35,7 +36,7 @@ def load_policy(path):
 
 def parse(argv):
     parser = argparse.ArgumentParser(prog="runguard")
-    parser.add_argument("--version", action="version", version="0.1.0")
+    parser.add_argument("--version", action="version", version="0.2.0")
     parser.add_argument("-c", "--config", type=Path,
                         default=Path.home() / ".config/runguard/projects.yaml")
     parser.add_argument("--offline", action="store_true")
@@ -58,6 +59,9 @@ def parse(argv):
     p.add_argument("project")
     p.add_argument("commit")
     p.add_argument("--deployed-at")
+    p = sub.add_parser("release")
+    p.add_argument("project")
+    p.add_argument("commit")
     p = sub.add_parser("run")
     p.add_argument("project")
     p.add_argument("command", nargs=argparse.REMAINDER)
@@ -112,6 +116,23 @@ def process(args, home, config):
                 repo = config["repositories"][alias]
                 mirrors[alias] = Mirror(home, repo["url"], repo.get("branch", "main"),
                                         args.offline)
+            deployed = getattr(args, "deployed_at", None)
+            expected = None
+            if "receipt_file" in policy:
+                require(args.action != "approve", "managed release required")
+                base = Path(policy["runtime"]).expanduser()
+                path = base / relative(policy["receipt_file"])
+                require(path.is_file() and path.resolve() == path, "invalid deployment receipt")
+                receipt = json.loads(path.read_bytes())
+                branch = config["repositories"][alias].get("branch", "main")
+                require(receipt["app"] == name and receipt["branch"] == "origin/" + branch,
+                        "receipt origin mismatch")
+                expected = receipt["commit"]
+                deployed = receipt["deployed_at"]
+                require(re.fullmatch("[a-f0-9]{40}", expected) and deployed, "invalid receipt")
+            if args.action == "release":
+                require(expected and expected == args.commit == mirrors[alias].head and
+                        not mirrors[alias].cached, "fresh branch tip and matching receipt required")
             if args.action == "run":
                 commands = policy["commands"]
                 command = args.command or commands[0]
@@ -120,19 +141,24 @@ def process(args, home, config):
                         and Path(command[0]).is_absolute() and command in commands,
                         "command must match a configured argv exactly")
             root = inspect(home, name, policy, mirrors[alias], row,
-                           getattr(args, "commit", None), getattr(args, "deployed_at", None))
+                           getattr(args, "commit", None), deployed)
+            require(expected is None or expected == row["commit"], "release receipt mismatch")
         except Block as exc:
             row.update(status="BLOCKED", reason=str(exc))
         except Exception:
             # Never print arbitrary paths, YAML excerpts, tokens or Git errors.
             row.update(status="BLOCKED", reason="invalid policy, state or unreadable input")
+        try:
+            row["pushplus"] = notify(home, row)
+        except Exception:
+            row["pushplus"] = "failed"
         with journal.open("a", encoding="utf-8") as log:
             log.write(json.dumps(row, sort_keys=True) + "\n")
         display(row, args.json)
         failed |= row["status"] == "BLOCKED"
     if args.action == "run" and not failed:
         os.chdir(root)
-        # The lock file descriptor is non-inheritable. No shell or argument expansion.
+        # Only the shared deployment gate survives exec. No shell expansion.
         os.execv(command[0], command)
     return 2 if failed else 0
 
@@ -150,7 +176,12 @@ def main(argv=None):
         home.mkdir(mode=0o700, exist_ok=True)
         require(not home.is_symlink() and home.stat().st_uid == os.getuid()
                 and home.stat().st_mode & 0o077 == 0, "private state directory required")
-        with (home / "lock").open("a") as lock:
+        # deploy takes the exclusive lock before replacing files; release runs inside it.
+        with (home / "deployment.lock").open("a") as gate, (home / "lock").open("a") as lock:
+            if args.action in ("check", "status", "diff", "run"):
+                fcntl.flock(gate, fcntl.LOCK_SH)
+                if args.action == "run":
+                    os.set_inheritable(gate.fileno(), True)
             fcntl.flock(lock, fcntl.LOCK_EX)
             config = load_policy(policy_file)
             if args.action == "add":

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "runguard-git"
-version = "0.1.0"
+version = "0.2.0"
 description = "Check deployed files against an approved Git revision before launching a job"
 readme = "README.md"
 license = "Apache-2.0"

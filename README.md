@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · Linux · Python 3.10+ · Git 2.28+ · Apache-2.0
 
-Check a scheduled job against an approved Git commit just before launch. RunGuard can manage several jobs from one policy, including deployments with no local `.git` directory. Version 0.1.0 is a preflight tool for small, file-based applications.
+Check a scheduled job against an approved Git commit just before launch. RunGuard can manage several jobs from one policy, including deployments with no local `.git` directory. Version 0.2.0 is a preflight tool for small, file-based applications.
 
 | Situation | Decision |
 | --- | --- |
@@ -60,4 +60,15 @@ Protect the launcher, Git configuration, policy, cache, approval receipts and sc
 
 Only selected regular files are compared byte-for-byte using SHA-256. Unexcluded symlinks are rejected. Keep dependencies, interpreters, generated files and inputs under separate controls. Use immutable release directories to reduce changes between verification and execution. Git LFS, submodules, build transformations and large model files are outside the intended scope. A branch ancestor proves reachability, not code review. Protect release approvals separately.
 
-Reports are local and may contain filenames, project names, versions and commit IDs. Do not publish policies, caches or logs. The only remote operation is Git fetch.
+Reports are local and may contain filenames, project names, versions and commit IDs. Do not publish policies, caches or logs. Git fetch and optional PushPlus alerts are the only remote operations.
+
+## Automated releases and alerts (0.2.0)
+
+Set `receipt_file: state/release.json` on a managed project. Its deployer writes a JSON object with `app` (project ID), `branch` (for example `origin/main`), `commit` (full SHA) and `deployed_at` (ISO timestamp with offset). The deployer must obtain the SHA independently from the trusted branch. Never derive it from the running directory.
+
+1. Take an exclusive flock on `.runguard/deployment.lock` beside the policy before replacing files. Keep a backup and run staging tests.
+2. Deploy the exact Git revision and atomically replace the receipt. Still under that lock, call `runguard release worker "$RELEASE_SHA"`. A live fetch must yield exactly that tip. Restore the previous deployment and receipt if validation fails.
+3. On unchanged releases call only `runguard check worker`. Use `runguard run worker` in the scheduler. It inherits a shared deployment lock across execution. Keep approval authority out of the job. Managed projects reject ordinary `approve`. A rollback requires a new revert commit.
+4. `optional_config: ["override.yaml"]` monitors config files that may be absent upstream. A local-only addition blocks launch.
+
+To opt in to PushPlus, put tokens (one per line) in a private regular file named `pushplus.tokens` beside the policy, owned by the verifier with mode 600. On a blocked inspection RunGuard sends the project ID, action, time, reason and counts over HTTPS. It omits actual values, file names and host data. Accepted alerts are suppressed for 15 minutes per unchanged incident until a passing check. Delivery failure never permits launch. The local journal records delivery status. A missing executable or unreadable policy requires external monitoring.

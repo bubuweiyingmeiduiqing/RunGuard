@@ -43,8 +43,9 @@ class Scope:
         self.prefix = "" if self.source == "." else self.source + "/"
         self.code = policy.get("code", ["*.py"])
         self.config = policy.get("config", [])
+        self.optional = policy.get("optional_config", [])
         self.exclude = [".git", "*/__pycache__", "__pycache__"] + policy.get("exclude", [])
-        for group in (self.code, self.config, self.exclude):
+        for group in (self.code, self.config, self.optional, self.exclude):
             require(isinstance(group, list) and all(isinstance(x, str) and x for x in group),
                     "invalid patterns")
         self.mapping = {relative(k): relative(v)
@@ -58,7 +59,7 @@ class Scope:
     def kind(self, name):
         if self.ignored(name):
             return None
-        if name in self.mapping or matches(name, self.config):
+        if name in self.mapping or matches(name, self.config + self.optional):
             return "config"
         if matches(name, self.code):
             return "code"
